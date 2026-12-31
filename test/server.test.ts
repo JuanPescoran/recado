@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { request } from "node:http";
+import { connect } from "node:net";
 import { test, type TestContext } from "node:test";
 import { startApp } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
@@ -83,4 +84,14 @@ test("la configuración rechaza valores sin sentido", () => {
   assert.throws(() => loadConfig({ RECADO_IN_PORT: "abc" }), /RECADO_IN_PORT/);
   assert.throws(() => loadConfig({ RECADO_RETRY_SECONDS: "1,,2" }), /RECADO_RETRY_SECONDS/);
   assert.deepEqual(loadConfig({ RECADO_RETRY_SECONDS: "1,2" }).schedule, [1, 2]);
+});
+
+test("apaga aunque quede una conexión abierta que no manda nada", { timeout: 5000 }, async () => {
+  const app = await startApp({ ...loadConfig({}), databasePath: ":memory:", inPort: 0, panelPort: 0 });
+  const socket = connect(Number(new URL(app.inUrl).port), "127.0.0.1").on("error", () => {});
+  await new Promise((done) => socket.once("connect", done));
+  const fallback = setTimeout(() => socket.destroy(), 6000);
+  await app.stop();
+  clearTimeout(fallback);
+  socket.destroy();
 });

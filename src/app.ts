@@ -22,7 +22,12 @@ async function listen(listener: RequestListener, port: number): Promise<{ server
 
 function close(server: Server): Promise<void> {
   return new Promise((done) => {
-    server.close(() => done());
+    // Una conexión que no manda nada no cuenta como inactiva y trabaría el apagado: se corta tras un segundo.
+    const force = setTimeout(() => server.closeAllConnections(), 1000);
+    server.close(() => {
+      clearTimeout(force);
+      done();
+    });
     server.closeIdleConnections();
   });
 }
