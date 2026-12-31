@@ -36,9 +36,16 @@ th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #8884;
 .delivered { color: #1a7f37; } .pending { color: #9a6700; } .dead { color: #cf222e; font-weight: bold; }
 label { display: block; margin: .75rem 0; }
 input, select { display: block; font: inherit; padding: .4rem; width: min(30rem, 100%); box-sizing: border-box; }
-button { font: inherit; padding: .3rem .8rem; cursor: pointer; }
+button { font: inherit; min-height: 44px; padding: .3rem .8rem; cursor: pointer; }
 pre { overflow: auto; padding: .75rem; border: 1px solid #8886; border-radius: .5rem; white-space: pre-wrap; word-break: break-all; }
 .error { color: #cf222e; }
+@media (max-width: 45rem) {
+  thead { display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  tr { display: block; padding: .5rem 0; border-bottom: 1px solid #8886; }
+  td { display: flex; gap: .75rem; padding: .2rem 0; border: 0; overflow-wrap: anywhere; }
+  td::before { content: attr(data-label); flex: 0 0 5.5rem; color: CanvasText; font-weight: normal; opacity: .75; }
+  td:empty { display: none; }
+}
 `;
 
 const LABELS: Record<Status, string> = { pending: "Esperando", delivered: "Entregado", dead: "Falló" };
@@ -81,13 +88,13 @@ export function eventsPage(events: EventSummary[], counts: Record<Status, number
 <strong>${amount}</strong>${label}</a>`;
   const rows = events.map(
     (event) => html`<tr>
-<td><a href="/avisos/${event.id}">#${event.id}</a></td>
-<td>${time(event.receivedAt)}</td>
-<td>${event.destination}</td>
-<td class="${event.status}">${LABELS[event.status]}</td>
-<td>${event.attempts}</td>
-<td>${detailOf(event)}</td>
-<td>${retryButton(event)}</td>
+<td data-label="Aviso"><a href="/avisos/${event.id}">#${event.id}</a></td>
+<td data-label="Llegó">${time(event.receivedAt)}</td>
+<td data-label="Destino">${event.destination}</td>
+<td data-label="Estado" class="${event.status}">${LABELS[event.status]}</td>
+<td data-label="Intentos">${event.attempts}</td>
+<td data-label="Detalle">${detailOf(event)}</td>
+<td data-label="">${retryButton(event)}</td>
 </tr>`,
   );
   const older = `/?${filter ? `estado=${filter}&` : ""}antes=${events.at(-1)?.id}`;
@@ -100,7 +107,7 @@ ${events.length === PAGE_SIZE ? html`<a href="${older}">Ver anteriores</a>` : ""
     "Avisos",
     html`<div class="cards">${card("Llegaron", total)}${card("Entregados", counts.delivered, "delivered")}
 ${card("Esperando", counts.pending, "pending")}${card("Fallaron", counts.dead, "dead")}</div>
-${events.length ? table : html`<p>No hay avisos aquí todavía.</p>`}`,
+${events.length ? table : html`<p>No hay avisos aquí todavía. Para recibir el primero, <a href="/destinos">crea un destino</a> y copia su dirección.</p>`}`,
     true,
   );
 }
@@ -123,8 +130,8 @@ export type FormValues = { name?: string; url?: string; scheme?: string };
 
 export function destinationsPage(destinations: Destination[], inUrl: string, error = "", values: FormValues = {}): string {
   const rows = destinations.map(
-    (destination) => html`<tr><td>${destination.name}</td><td>${destination.url}</td><td>${destination.scheme}</td>
-<td><code>${inUrl}/in/${destination.name}</code></td></tr>`,
+    (destination) => html`<tr><td data-label="Nombre">${destination.name}</td><td data-label="Entrega a">${destination.url}</td>
+<td data-label="Firma">${destination.scheme}</td><td data-label="Recibe en"><code>${inUrl}/in/${destination.name}</code></td></tr>`,
   );
   const options = SCHEMES.map((scheme) => html`<option ${values.scheme === scheme ? html`selected` : ""}>${scheme}</option>`);
   return page(
