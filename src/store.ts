@@ -22,6 +22,9 @@ export type EventSummary = {
 
 export type EventDetail = EventSummary & { headers: Record<string, string>; body: Buffer };
 
+/** Cuántos avisos muestra cada página del panel. */
+export const PAGE_SIZE = 100;
+
 export type DueEvent = { id: number; destinationId: number };
 
 const SCHEMA = `
@@ -117,10 +120,11 @@ export class Store {
     return row && { ...row, headers: JSON.parse(row.headers) as Record<string, string>, body: Buffer.from(row.body) };
   }
 
-  events(status?: Status, limit = 100): EventSummary[] {
+  /** Los más recientes primero. `before` pide los anteriores a ese número de aviso. */
+  events(status?: Status, before = Number.MAX_SAFE_INTEGER): EventSummary[] {
     const sql = `SELECT ${SUMMARY} FROM events e JOIN destinations d ON d.id = e.destination_id
-      ${status ? "WHERE e.status = ?" : ""} ORDER BY e.id DESC LIMIT ?`;
-    const params = status ? [status, limit] : [limit];
+      WHERE e.id < ? ${status ? "AND e.status = ?" : ""} ORDER BY e.id DESC LIMIT ${PAGE_SIZE}`;
+    const params = status ? [before, status] : [before];
     return this.#db.prepare(sql).all(...params) as EventSummary[];
   }
 

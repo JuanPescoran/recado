@@ -55,7 +55,8 @@ export function panelHandler(store: Store, inUrl: () => string, onRetry: () => v
 
     if (route === "GET /") {
       const filter = STATUSES.find((status) => status === url.searchParams.get("estado"));
-      return html(response, 200, eventsPage(store.events(filter), store.counts(), filter));
+      const before = Number(url.searchParams.get("antes")) || undefined;
+      return html(response, 200, eventsPage(store.events(filter, before), store.counts(), filter));
     }
     if (route === "GET /estilo.css") return send(response, 200, STYLES, "text/css; charset=utf-8");
     if (route === "GET /destinos") return html(response, 200, destinationsPage(store.destinations(), inUrl()));

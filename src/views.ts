@@ -1,6 +1,6 @@
 import { MAX_BODY_BYTES } from "./ingest.ts";
 import { SCHEMES } from "./signatures.ts";
-import type { Destination, EventDetail, EventSummary, Status } from "./store.ts";
+import { PAGE_SIZE, type Destination, type EventDetail, type EventSummary, type Status } from "./store.ts";
 
 const ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
@@ -90,10 +90,12 @@ export function eventsPage(events: EventSummary[], counts: Record<Status, number
 <td>${retryButton(event)}</td>
 </tr>`,
   );
+  const older = `/?${filter ? `estado=${filter}&` : ""}antes=${events.at(-1)?.id}`;
   const table = html`<div class="scroll"><table>
 <thead><tr><th>Aviso</th><th>Llegó</th><th>Destino</th><th>Estado</th><th>Intentos</th><th>Detalle</th><th>Acción</th></tr></thead>
 <tbody>${rows}</tbody></table></div>
-<p>Se muestran los ${events.length} más recientes. La página se actualiza cada 5 segundos.</p>`;
+<p>${events.length} avisos en esta página, del más reciente al más antiguo. Se actualiza cada 5 segundos.
+${events.length === PAGE_SIZE ? html`<a href="${older}">Ver anteriores</a>` : ""}</p>`;
   return page(
     "Avisos",
     html`<div class="cards">${card("Llegaron", total)}${card("Entregados", counts.delivered, "delivered")}

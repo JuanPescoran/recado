@@ -150,3 +150,13 @@ test("una ruta rara del panel da 404 y un puerto con decimales se rechaza", asyn
   assert.equal((await fetch(`${app.panelUrl}//`)).status, 404);
   assert.throws(() => loadConfig({ RECADO_IN_PORT: "80.5" }), /RECADO_IN_PORT/);
 });
+
+test("con más de 100 avisos, los antiguos siguen a un clic", async (t) => {
+  const app = await start(t);
+  await createDestination(app.panelUrl, { url: "http://127.0.0.1:1/" });
+  for (let n = 1; n <= 101; n++) await sendGithub(app.inUrl, `d${n}`);
+  const first = await page(app.panelUrl);
+  assert.doesNotMatch(first, />#1</);
+  const older = /href="([^"]*antes=\d+)"/.exec(first)![1]!.replaceAll("&amp;", "&");
+  assert.match(await page(app.panelUrl + older), />#1</);
+});

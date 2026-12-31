@@ -81,3 +81,10 @@ test("los archivos auxiliares de la base, que también llevan la clave, son priv
   assert.ok(readFileSync(wal).includes(destination.secret), "la clave está en el WAL");
   assert.equal(statSync(wal).mode & 0o077, 0, `permisos del WAL: ${(statSync(wal).mode & 0o777).toString(8)}`);
 });
+
+test("Reintentar durante el último intento evita que el aviso quede apartado", () => {
+  const { store, id } = withEvent();
+  store.retry(id, 2000);
+  store.markFailed(id, "respondió 500", null, 1000);
+  assert.equal(store.event(id)!.status, "pending");
+});
