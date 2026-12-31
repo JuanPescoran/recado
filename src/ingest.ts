@@ -25,7 +25,7 @@ export function ingestHandler(store: Store, onAccepted: () => void) {
     const body = await readBody(request, MAX_BODY_BYTES);
     const result = verify(destination.scheme, destination.secret, request.headers, body);
     if (!result.ok) {
-      console.warn(`Aviso rechazado en /in/${destination.name}: ${result.reason}`);
+      console.warn(`${new Date().toISOString()} aviso rechazado en /in/${destination.name}: ${result.reason}`);
       throw new HttpError(401, result.reason);
     }
     if (!store.addEvent(destination.id, result.key, forwardedHeaders(request.headers), body)) {

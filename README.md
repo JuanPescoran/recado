@@ -58,11 +58,12 @@ tú ──────────▶ :8788  panel: ver y reintentar
 ## Lo que conviene saber
 
 - **«Una sola vez».** Un aviso repetido por el emisor se guarda y entrega una vez. Pero si Recado muere justo después de que tu aplicación recibió y antes de anotarlo, lo manda de nuevo: ningún sistema por HTTP puede evitarlo. Si importa (cobros), descarta en tu aplicación los `recado-event-id` ya vistos.
-- El orden de entrega no está garantizado. Salen hasta 16 a la vez (4 por destino): con cuatro destinos colgados, los demás esperan.
+- El orden de entrega no está garantizado. Salen hasta 4 a la vez por destino, así que uno colgado no frena a los demás.
 - `X-GitHub-Delivery` no va firmada: quien capture un aviso válido podría reenviarlo con otra.
 - Las claves se guardan sin cifrar en `data/recado.db` (permisos `600`), porque hacen falta para verificar. No compartas ese archivo.
 - Todavía no se pueden editar ni borrar destinos, y los avisos no se purgan.
-- Los avisos con firma inválida no se guardan; quedan anotados en la consola.
+- Los avisos con firma inválida no se guardan; quedan anotados en la consola, igual que cada entrega que falla.
+- **Respaldo:** apaga Recado y copia la carpeta `data`. Para volver, ponla en su sitio y préndelo. Hay una prueba que lo hace.
 
 ## Configuración
 
@@ -80,10 +81,26 @@ npm install       # solo para desarrollar
 npm test          # unitarias, integración y de punta a punta
 npm run coverage  # exige 90 % de líneas
 npm run typecheck
-npm run bench     # cuánto tarda en contestar
+npm run bench     # mide contra las metas de abajo
 ```
 
-En un servidor con AMD EPYC 7763 y Node 24.22, `npm run bench` dio unos 450 avisos por segundo, cada uno en disco antes de contestar, con p50 de 40 ms y 20 envíos a la vez. En tu equipo dará otra cifra.
+## Metas y medidas
+
+`npm run bench` las mide y falla si alguna no se cumple. Estas son de una computadora con Intel Xeon a 2,30 GHz y Node 24.24, con cada aviso guardado en disco antes de contestar:
+
+| Qué | Meta | Medido |
+|---|---|---|
+| Contestar 95 de cada 100 avisos, veinte a la vez | 300 ms | 32 ms |
+| Lo mismo con 20 000 avisos esperando | 300 ms | 34 ms |
+| Entregar 1 000 avisos que esperaban | 5 s | 1,2 s |
+
+## Lo difícil
+
+**La cola se ponía lenta y las pruebas no lo veían.** La primera versión pasaba sus 48 pruebas y tardaba 63 segundos en entregar 1 000 avisos que esperaban: soltaba cuatro cada cuarto de segundo, aunque el destino ya hubiera terminado. Además, recibir un aviso se volvía más lento cuanto más larga era la cola, porque cada vez la numeraba entera. Ahora la siguiente entrega sale cuando termina la anterior, y un índice que solo guarda lo pendiente evita recorrer lo demás. Las pruebas que faltaban están en `test/delivery.test.ts` y `test/store.test.ts`.
+
+**«Una sola vez» no existe del todo.** Si se corta la luz justo después de entregar, nadie puede saber si el destino llegó a recibirlo. Recado prefiere repetir antes que perder, y manda siempre el mismo `recado-event-id` para que el destino descarte el repetido.
+
+## Código
 
 | Carpeta o archivo | Qué tiene |
 |---|---|
@@ -94,4 +111,8 @@ En un servidor con AMD EPYC 7763 y Node 24.22, `npm run bench` dio unos 450 avis
 | `src/panel.ts`, `src/views.ts` | Pantalla |
 | `src/net-guard.ts` | A qué direcciones se puede entregar |
 
-Las decisiones y sus fuentes están en [docs/SUSTENTO.md](docs/SUSTENTO.md).
+Las decisiones, con la frase de la fuente que respalda cada una, están en [docs/SUSTENTO.md](docs/SUSTENTO.md).
+
+## Cómo se hizo
+
+Lo escribió Claude a partir de mi pedido y con una skill mía, [`developer`](https://github.com/JuanPescoran/skills). Los commits lo dicen. Después lo medí con la cola llena, y de ahí salió la corrección de arriba.

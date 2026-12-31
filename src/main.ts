@@ -7,7 +7,13 @@ try {
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, () => {
       console.log("Apagando: espero las entregas en curso…");
-      app.stop().then(() => process.exit(0));
+      app.stop().then(
+        () => process.exit(0),
+        (error: unknown) => {
+          console.error("No se pudo apagar limpio:", error);
+          process.exit(1);
+        },
+      );
     });
   }
 } catch (error) {

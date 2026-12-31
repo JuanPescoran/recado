@@ -54,7 +54,7 @@ test("una redirección, un puerto cerrado y una IP vedada son fallos", async (t)
   const redirecting = await receiver(t, (response) => response.writeHead(302, { location: elsewhere.url }).end());
   assert.equal(await post(redirecting.url, {}, Buffer.from("x"), 1000), "respondió 302");
   assert.equal(elsewhere.requests.length, 0);
-  assert.equal(await post("http://127.0.0.1:1/", {}, Buffer.from("x"), 1000), "ECONNREFUSED");
+  assert.equal(await post("http://127.0.0.1:1/", {}, Buffer.from("x"), 1000), "no se pudo conectar (ECONNREFUSED)");
   assert.match((await post("http://169.254.169.254/", {}, Buffer.from("x"), 1000))!, /no está permitida/);
   assert.match((await post(elsewhere.url, { "x-mala": "a\nb" }, Buffer.from("x"), 1000))!, /ERR_INVALID_CHAR/);
 });
@@ -71,6 +71,40 @@ test("no sigue más de 4 entregas a la vez por destino, y uno colgado no frena a
   // Varias vueltas del reloj (cada 10 ms), antes de que venza el tiempo límite de 300 ms.
   await new Promise((done) => setTimeout(done, 100));
   assert.equal(hanging.requests.length, 4);
+});
+
+test("vacía la cola sin esperar al reloj: al terminar una entrega sale la siguiente", async (t) => {
+  const target = await receiver(t);
+  const store = new Store(":memory:");
+  store.createDestination({ name: "tienda", url: target.url, scheme: "github", secret: SECRET });
+  for (let n = 0; n < 200; n++) store.addEvent(1, `k${n}`, {}, Buffer.from("x"));
+  // El reloj suena una vez por minuto: si la cola dependiera de él, solo saldrían las primeras cuatro.
+  const dispatcher = new Dispatcher(store, { schedule: [], timeoutMs: 2000, pollMs: 60_000 });
+  t.after(async () => {
+    await dispatcher.stop();
+    store.close();
+  });
+  dispatcher.start();
+  await waitFor(() => store.counts().delivered === 200);
+  assert.equal(target.requests.length, 200);
+});
+
+test("cinco destinos colgados no frenan a uno sano", async (t) => {
+  const hanging = await receiver(t, () => {});
+  const healthy = await receiver(t);
+  const store = new Store(":memory:");
+  for (let d = 1; d <= 5; d++) store.createDestination({ name: `cuelga-${d}`, url: hanging.url, scheme: "github", secret: SECRET });
+  store.createDestination({ name: "sano", url: healthy.url, scheme: "github", secret: SECRET });
+  for (let d = 1; d <= 5; d++) for (let n = 0; n < 6; n++) store.addEvent(d, `k${n}`, {}, Buffer.from("x"));
+  store.addEvent(6, "sana", {}, Buffer.from("x"));
+  const dispatcher = new Dispatcher(store, { schedule: [], timeoutMs: 1500, pollMs: 10 });
+  t.after(async () => {
+    await dispatcher.stop();
+    store.close();
+  });
+  dispatcher.start();
+  // Bastante antes de que venza el tiempo límite de los colgados.
+  await waitFor(() => healthy.requests.length === 1, 700);
 });
 
 test("al detenerse espera la entrega en curso y ya no toma otras", async (t) => {
@@ -90,7 +124,7 @@ test("al detenerse espera la entrega en curso y ya no toma otras", async (t) => 
 
 test("acepta el esquema de la dirección escrito en mayúsculas", async () => {
   // El panel da por buena "HTTPS://…", así que la entrega tiene que intentar conectarse.
-  assert.equal(await post("HTTPS://127.0.0.1:1/", {}, Buffer.from("x"), 1000), "ECONNREFUSED");
+  assert.equal(await post("HTTPS://127.0.0.1:1/", {}, Buffer.from("x"), 1000), "no se pudo conectar (ECONNREFUSED)");
 });
 
 test("Reintentar mientras la entrega va en camino no se pierde si esa entrega falla", async (t) => {
