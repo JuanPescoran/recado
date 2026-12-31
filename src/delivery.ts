@@ -5,8 +5,8 @@ import { nextDelayMs } from "./retry.ts";
 import { resign } from "./signatures.ts";
 import type { Store } from "./store.ts";
 
+/** Entregas a la vez por destino. El tope es por destino, no global, para que los colgados no frenen a los sanos. */
 const PER_DESTINATION = 4;
-const TOTAL = 16;
 
 /** Hace un POST y devuelve null si el destino contestó 2xx, o el motivo del fallo. No sigue redirecciones. */
 export function post(url: string, headers: Record<string, string>, body: Buffer, timeoutMs: number): Promise<string | null> {
@@ -15,7 +15,7 @@ export function post(url: string, headers: Record<string, string>, body: Buffer,
   return new Promise((done) => {
     const signal = AbortSignal.timeout(timeoutMs);
     const failed = (error: NodeJS.ErrnoException) =>
-      done(signal.aborted ? `sin respuesta en ${timeoutMs / 1000} s` : error.code ?? error.message);
+      done(signal.aborted ? `sin respuesta en ${timeoutMs / 1000} s` : `no se pudo conectar (${error.code ?? error.message})`);
     try {
       const client = new URL(url).protocol === "https:" ? https : http;
       const options = {
@@ -78,15 +78,25 @@ export class Dispatcher {
   tick(): void {
     if (this.#stopped) return;
     for (const { id, destinationId } of this.#store.due(Date.now(), PER_DESTINATION)) {
-      const running = [...this.#inFlight.values()];
-      if (running.length >= TOTAL) return;
-      if (this.#inFlight.has(id)) continue;
-      if (running.filter((delivery) => delivery.destinationId === destinationId).length >= PER_DESTINATION) continue;
-      const done = this.#deliver(id, destinationId)
-        .catch((error: unknown) => console.error(`No se pudo procesar el aviso ${id}:`, error))
-        .finally(() => this.#inFlight.delete(id));
+      if (this.#inFlight.has(id) || this.#busy(destinationId) >= PER_DESTINATION) continue;
+      const done = this.#deliver(id, destinationId).then(
+        () => {
+          this.#inFlight.delete(id);
+          // La siguiente sale ya, sin esperar al reloj: así una cola larga se vacía al ritmo del destino.
+          this.tick();
+        },
+        (error: unknown) => {
+          // No se pudo anotar el resultado. Sin adelantar la cola: el reloj vuelve a intentarlo.
+          this.#inFlight.delete(id);
+          console.error(`No se pudo procesar el aviso ${id}:`, error);
+        },
+      );
       this.#inFlight.set(id, { destinationId, done });
     }
+  }
+
+  #busy(destinationId: number): number {
+    return [...this.#inFlight.values()].filter((delivery) => delivery.destinationId === destinationId).length;
   }
 
   async #deliver(id: number, destinationId: number): Promise<void> {
@@ -100,6 +110,7 @@ export class Dispatcher {
     };
     const error = await post(destination.url, headers, event.body, this.#options.timeoutMs);
     if (error === null) return this.#store.markDelivered(id);
+    console.warn(`${new Date().toISOString()} aviso ${id} a ${destination.name}, intento ${event.attempts + 1}: ${error}`);
     const delay = nextDelayMs(this.#options.schedule, event.attempts + 1);
     this.#store.markFailed(id, error, delay === null ? null : Date.now() + delay, event.nextAttemptAt);
   }

@@ -49,7 +49,9 @@ const SCHEMA = `
     last_error TEXT,
     UNIQUE (destination_id, key)
   ) STRICT;
-  CREATE INDEX IF NOT EXISTS events_due ON events (status, next_attempt_at);
+  CREATE INDEX IF NOT EXISTS events_pending ON events (destination_id, next_attempt_at, id) WHERE status = 'pending';
+  CREATE INDEX IF NOT EXISTS events_by_status ON events (status, id);
+  DROP INDEX IF EXISTS events_due;
 `;
 
 const SUMMARY = `
@@ -103,13 +105,15 @@ export class Store {
     return this.#db.prepare(sql).run(destinationId, key, JSON.stringify(headers), body, now, now).changes === 1;
   }
 
-  /** Avisos a los que ya les toca, como mucho `perDestination` por destino para que uno caído no acapare. */
+  /**
+   * Avisos a los que ya les toca, como mucho `perDestination` por destino para que uno caído no acapare.
+   * Toma los primeros de cada destino con el índice: cuesta lo mismo con diez esperando que con veinte mil.
+   */
   due(now: number, perDestination: number): DueEvent[] {
-    const sql = `SELECT id, destinationId FROM (
-        SELECT id, destination_id AS destinationId, next_attempt_at,
-          row_number() OVER (PARTITION BY destination_id ORDER BY next_attempt_at, id) AS position
-        FROM events WHERE status = 'pending' AND next_attempt_at <= ?
-      ) WHERE position <= ? ORDER BY next_attempt_at, id`;
+    const sql = `SELECT e.id, d.id AS destinationId FROM destinations d JOIN events e ON e.id IN (
+        SELECT id FROM events WHERE destination_id = d.id AND status = 'pending' AND next_attempt_at <= ?
+        ORDER BY next_attempt_at, id LIMIT ?
+      ) ORDER BY e.next_attempt_at, e.id`;
     return this.#db.prepare(sql).all(now, perDestination) as DueEvent[];
   }
 
