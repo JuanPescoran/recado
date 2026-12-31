@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Scheme } from "./signatures.ts";
@@ -58,13 +58,17 @@ export class Store {
   #db: DatabaseSync;
 
   constructor(path: string) {
-    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    if (path !== ":memory:") {
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+      // Los permisos se fijan antes de abrir: SQLite se los copia a su WAL, que también lleva las claves.
+      closeSync(openSync(path, "a", 0o600));
+      chmodSync(path, 0o600);
+    }
     this.#db = new DatabaseSync(path);
     // EXCLUSIVE: un segundo Recado sobre el mismo archivo falla al abrir en vez de entregar todo dos veces.
     // FULL: el aviso está en disco antes de contestar, aunque se corte la luz.
     this.#db.exec("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;");
     this.#db.exec(SCHEMA);
-    if (path !== ":memory:") chmodSync(path, 0o600);
   }
 
   close(): void {

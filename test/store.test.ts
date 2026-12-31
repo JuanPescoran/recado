@@ -34,7 +34,7 @@ test("lo guardado sigue ahí al volver a abrir, byte por byte, y el archivo es p
   t.after(() => store.close());
   assert.deepEqual([...store.event(1)!.body], [0, 255, 10]);
   assert.equal(store.destinations()[0]!.secret, destination.secret);
-  assert.equal(statSync(path).mode & 0o777, 0o600);
+  for (const file of [path, `${path}-wal`]) assert.equal(statSync(file).mode & 0o777, 0o600, file);
 });
 
 test("un segundo proceso no puede abrir la misma base", (t) => {
@@ -67,4 +67,13 @@ test("limita cuántos avisos salen a la vez por destino", () => {
   const { store } = withEvent();
   for (const key of ["a", "b", "c"]) store.addEvent(1, key, {}, Buffer.from("x"), 1000);
   assert.equal(store.due(2000, 2).length, 2);
+});
+
+test("desde el primer arranque, la base y su WAL solo los lee su dueño", (t) => {
+  const path = temporaryPath(t);
+  const previous = process.umask(0o022);
+  t.after(() => process.umask(previous));
+  const { store } = withEvent(path);
+  t.after(() => store.close());
+  for (const file of [path, `${path}-wal`]) assert.equal(statSync(file).mode & 0o777, 0o600, file);
 });
