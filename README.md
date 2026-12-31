@@ -35,6 +35,7 @@ Recado solo escucha en tu computadora. Para probar con los servicios reales, usa
 
 ```bash
 stripe listen --forward-to 127.0.0.1:8787/in/pagos
+gh extension install cli/gh-webhook   # una vez
 gh webhook forward --repo=usuario/repo --events=push --url=http://127.0.0.1:8787/in/repo --secret=TU_CLAVE
 ```
 
