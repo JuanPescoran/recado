@@ -1,0 +1,25 @@
+{
+  "name": "recado",
+  "version": "1.0.0",
+  "description": "Recibe webhooks, verifica su firma, los guarda y los entrega con reintentos.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.15"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "demo": "node scripts/demo.ts",
+    "bench": "node scripts/bench.ts",
+    "test": "node --test \"test/*.test.ts\"",
+    "coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-coverage-lines=90 \"test/*.test.ts\"",
+    "typecheck": "tsc"
+  },
+  "devDependencies": {
+    "@octokit/webhooks-methods": "^6.0.0",
+    "@types/node": "^24.19.5",
+    "standardwebhooks": "^1.4.2",
+    "stripe": "^23.4.0",
+    "typescript": "^7.1.2"
+  }
+}
