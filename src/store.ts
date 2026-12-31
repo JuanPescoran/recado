@@ -1,0 +1,150 @@
+import { chmodSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { Scheme } from "./signatures.ts";
+
+export const STATUSES = ["pending", "delivered", "dead"] as const;
+export type Status = (typeof STATUSES)[number];
+
+export type Destination = { id: number; name: string; url: string; scheme: Scheme; secret: string };
+
+export type EventSummary = {
+  id: number;
+  destination: string;
+  key: string;
+  status: Status;
+  attempts: number;
+  receivedAt: number;
+  nextAttemptAt: number;
+  deliveredAt: number | null;
+  lastError: string | null;
+};
+
+export type EventDetail = EventSummary & { headers: Record<string, string>; body: Buffer };
+
+export type DueEvent = { id: number; destinationId: number };
+
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS destinations (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    url TEXT NOT NULL,
+    scheme TEXT NOT NULL,
+    secret TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    destination_id INTEGER NOT NULL REFERENCES destinations(id),
+    key TEXT NOT NULL,
+    headers TEXT NOT NULL,
+    body BLOB NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'delivered', 'dead')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    received_at INTEGER NOT NULL,
+    next_attempt_at INTEGER NOT NULL,
+    delivered_at INTEGER,
+    last_error TEXT,
+    UNIQUE (destination_id, key)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS events_due ON events (status, next_attempt_at);
+`;
+
+const SUMMARY = `
+  e.id, d.name AS destination, e.key, e.status, e.attempts, e.received_at AS receivedAt,
+  e.next_attempt_at AS nextAttemptAt, e.delivered_at AS deliveredAt, e.last_error AS lastError
+`;
+
+export class Store {
+  #db: DatabaseSync;
+
+  constructor(path: string) {
+    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    this.#db = new DatabaseSync(path);
+    // EXCLUSIVE: un segundo Recado sobre el mismo archivo falla al abrir en vez de entregar todo dos veces.
+    // FULL: el aviso está en disco antes de contestar, aunque se corte la luz.
+    this.#db.exec("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;");
+    this.#db.exec(SCHEMA);
+    if (path !== ":memory:") chmodSync(path, 0o600);
+  }
+
+  close(): void {
+    this.#db.close();
+  }
+
+  /** Devuelve false si ya existe un destino con ese nombre. */
+  createDestination({ name, url, scheme, secret }: Omit<Destination, "id">): boolean {
+    const sql = "INSERT INTO destinations (name, url, scheme, secret) VALUES (?, ?, ?, ?) ON CONFLICT (name) DO NOTHING";
+    return this.#db.prepare(sql).run(name, url, scheme, secret).changes === 1;
+  }
+
+  destinationByName(name: string): Destination | undefined {
+    return this.#db.prepare("SELECT * FROM destinations WHERE name = ?").get(name) as Destination | undefined;
+  }
+
+  destinationById(id: number): Destination | undefined {
+    return this.#db.prepare("SELECT * FROM destinations WHERE id = ?").get(id) as Destination | undefined;
+  }
+
+  destinations(): Destination[] {
+    return this.#db.prepare("SELECT * FROM destinations ORDER BY name").all() as Destination[];
+  }
+
+  /** Guarda un aviso. Devuelve false si ese destino ya tenía uno con la misma clave. */
+  addEvent(destinationId: number, key: string, headers: Record<string, string>, body: Buffer, now = Date.now()): boolean {
+    const sql = `INSERT INTO events (destination_id, key, headers, body, received_at, next_attempt_at)
+      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (destination_id, key) DO NOTHING`;
+    return this.#db.prepare(sql).run(destinationId, key, JSON.stringify(headers), body, now, now).changes === 1;
+  }
+
+  /** Avisos a los que ya les toca, como mucho `perDestination` por destino para que uno caído no acapare. */
+  due(now: number, perDestination: number): DueEvent[] {
+    const sql = `SELECT id, destinationId FROM (
+        SELECT id, destination_id AS destinationId, next_attempt_at,
+          row_number() OVER (PARTITION BY destination_id ORDER BY next_attempt_at, id) AS position
+        FROM events WHERE status = 'pending' AND next_attempt_at <= ?
+      ) WHERE position <= ? ORDER BY next_attempt_at, id`;
+    return this.#db.prepare(sql).all(now, perDestination) as DueEvent[];
+  }
+
+  event(id: number): EventDetail | undefined {
+    const sql = `SELECT ${SUMMARY}, e.headers, e.body FROM events e
+      JOIN destinations d ON d.id = e.destination_id WHERE e.id = ?`;
+    const row = this.#db.prepare(sql).get(id) as (EventSummary & { headers: string; body: Uint8Array }) | undefined;
+    return row && { ...row, headers: JSON.parse(row.headers) as Record<string, string>, body: Buffer.from(row.body) };
+  }
+
+  events(status?: Status, limit = 100): EventSummary[] {
+    const sql = `SELECT ${SUMMARY} FROM events e JOIN destinations d ON d.id = e.destination_id
+      ${status ? "WHERE e.status = ?" : ""} ORDER BY e.id DESC LIMIT ?`;
+    const params = status ? [status, limit] : [limit];
+    return this.#db.prepare(sql).all(...params) as EventSummary[];
+  }
+
+  counts(): Record<Status, number> {
+    const counts = { pending: 0, delivered: 0, dead: 0 };
+    for (const row of this.#db.prepare("SELECT status, count(*) AS total FROM events GROUP BY status").all()) {
+      counts[row.status as Status] = row.total as number;
+    }
+    return counts;
+  }
+
+  markDelivered(id: number, now = Date.now()): void {
+    const sql = `UPDATE events SET status = 'delivered', attempts = attempts + 1, delivered_at = ?, last_error = NULL
+      WHERE id = ?`;
+    this.#db.prepare(sql).run(now, id);
+  }
+
+  /** Anota un intento fallido. Sin `nextAttemptAt` el aviso queda aparte, en "dead". */
+  markFailed(id: number, error: string, nextAttemptAt: number | null): void {
+    const sql = `UPDATE events SET attempts = attempts + 1, last_error = ?, status = ?,
+      next_attempt_at = coalesce(?, next_attempt_at) WHERE id = ?`;
+    this.#db.prepare(sql).run(error, nextAttemptAt === null ? "dead" : "pending", nextAttemptAt, id);
+  }
+
+  /** Reintento a mano: un fallido vuelve a empezar su ciclo y uno en espera se adelanta. */
+  retry(id: number, now = Date.now()): boolean {
+    const sql = `UPDATE events SET attempts = iif(status = 'dead', 0, attempts), status = 'pending', next_attempt_at = ?
+      WHERE id = ? AND status != 'delivered'`;
+    return this.#db.prepare(sql).run(now, id).changes === 1;
+  }
+}
