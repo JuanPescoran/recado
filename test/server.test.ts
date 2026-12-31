@@ -95,3 +95,20 @@ test("apaga aunque quede una conexión abierta que no manda nada", { timeout: 50
   clearTimeout(fallback);
   socket.destroy();
 });
+
+test("el botón Reintentar entrega un aviso que había fallado", async (t) => {
+  const app = await start(t);
+  let healthy = false;
+  const target = await receiver(t, (response) => response.writeHead(healthy ? 200 : 500).end());
+  await createDestination(app.panelUrl, { url: target.url });
+  await sendGithub(app.inUrl, "d1");
+  await waitFor(async () => (await page(`${app.panelUrl}/?estado=dead`)).includes("#1"));
+  healthy = true;
+  const response = await fetch(`${app.panelUrl}/avisos/1/reintentar`, {
+    method: "POST",
+    headers: { origin: app.panelUrl },
+    redirect: "manual",
+  });
+  assert.equal(response.status, 303);
+  await waitFor(async () => (await page(`${app.panelUrl}/?estado=delivered`)).includes("#1"));
+});
