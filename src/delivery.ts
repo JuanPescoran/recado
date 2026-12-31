@@ -32,6 +32,12 @@ export function post(url: string, headers: Record<string, string>, body: Buffer,
         response.destroy();
       });
       request.on("error", failed);
+      // Un 101 no llega como respuesta: sin esto la promesa no terminaría nunca.
+      request.on("upgrade", (_response, socket) => {
+        socket.destroy();
+        done("respondió 101");
+      });
+      request.on("close", () => failed(new Error("conexión cerrada sin respuesta")));
       request.end(body);
     } catch (error) {
       failed(error as Error);

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
+import dns from "node:dns";
+import { syncBuiltinESMExports } from "node:module";
+import { createServer, type AddressInfo, type Socket } from "node:net";
+import { mock, test, type TestContext } from "node:test";
 import { Dispatcher, post } from "../src/delivery.ts";
 import { Store } from "../src/store.ts";
 import { receiver, SECRET, waitFor } from "./helpers.ts";
@@ -53,4 +56,51 @@ test("una redirección, un puerto cerrado y una IP vedada son fallos", async (t)
   assert.equal(await post("http://127.0.0.1:1/", {}, Buffer.from("x"), 1000), "ECONNREFUSED");
   assert.match((await post("http://169.254.169.254/", {}, Buffer.from("x"), 1000))!, /no está permitida/);
   assert.match((await post(elsewhere.url, { "x-mala": "a\nb" }, Buffer.from("x"), 1000))!, /ERR_INVALID_CHAR/);
+});
+
+test("un destino que contesta 101 es un fallo, no una entrega colgada", { timeout: 4000 }, async (t) => {
+  const server = createServer((socket) =>
+    socket.once("data", () => socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\n")),
+  );
+  const sockets: Socket[] = [];
+  server.on("connection", (socket) => sockets.push(socket));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    server.close();
+  });
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  assert.equal(await post(url, {}, Buffer.from("x"), 1000), "respondió 101");
+});
+
+test("un nombre que resuelve a una IP vedada no recibe nada", async () => {
+  // Sin red: se sustituye la resolución de nombres del sistema.
+  const lookup = mock.method(dns, "lookup", (_name: string, _options: unknown, callback: Function) =>
+    callback(null, [{ address: "169.254.169.254", family: 4 }]),
+  );
+  syncBuiltinESMExports();
+  try {
+    assert.match((await post("http://destino.example/", {}, Buffer.from("x"), 1000))!, /no permitida/);
+  } finally {
+    lookup.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test("al parar espera las entregas que ya salieron", async (t) => {
+  const target = await receiver(t, (response) => setTimeout(() => response.writeHead(200).end(), 100));
+  const { store, dispatcher } = dispatch(t, target.url, []);
+  store.addEvent(1, "k", {}, Buffer.from("x"));
+  dispatcher.tick();
+  await dispatcher.stop();
+  assert.equal(store.counts().delivered, 1);
+});
+
+test("un destino lento no recibe más de 4 a la vez", async (t) => {
+  const target = await receiver(t, () => {});
+  const { store, dispatcher } = dispatch(t, target.url, []);
+  for (let n = 0; n < 10; n++) store.addEvent(1, `k${n}`, {}, Buffer.from("x"));
+  dispatcher.start();
+  await new Promise((done) => setTimeout(done, 150));
+  assert.equal(target.requests.length, 4);
 });
