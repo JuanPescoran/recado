@@ -58,7 +58,7 @@ tú ──────────▶ :8788  panel: ver y reintentar
 ## Lo que conviene saber
 
 - **«Una sola vez».** Un aviso repetido por el emisor se guarda y entrega una vez. Pero si Recado muere justo después de que tu aplicación recibió y antes de anotarlo, lo manda de nuevo: ningún sistema por HTTP puede evitarlo. Si importa (cobros), descarta en tu aplicación los `recado-event-id` ya vistos.
-- El orden de entrega no está garantizado.
+- El orden de entrega no está garantizado. Salen hasta 16 a la vez (4 por destino): con cuatro destinos colgados, los demás esperan.
 - `X-GitHub-Delivery` no va firmada: quien capture un aviso válido podría reenviarlo con otra.
 - Las claves se guardan sin cifrar en `data/recado.db` (permisos `600`), porque hacen falta para verificar. No compartas ese archivo.
 - Todavía no se pueden editar ni borrar destinos, y los avisos no se purgan.
