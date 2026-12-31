@@ -50,7 +50,7 @@ export function panelHandler(store: Store, inUrl: () => string, onRetry: () => v
   return handle(async (request, response) => {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) response.setHeader(name, value);
     checkOrigin(request);
-    const url = new URL(request.url ?? "/", "http://panel");
+    const url = new URL(`http://panel${request.url}`);
     const route = `${request.method} ${url.pathname}`;
 
     if (route === "GET /") {

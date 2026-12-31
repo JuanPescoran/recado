@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import dns from "node:dns";
 import { syncBuiltinESMExports } from "node:module";
 import { createServer, type AddressInfo, type Socket } from "node:net";
+import type { ServerResponse } from "node:http";
 import { mock, test, type TestContext } from "node:test";
 import { Dispatcher, post } from "../src/delivery.ts";
 import { Store } from "../src/store.ts";
@@ -58,6 +59,56 @@ test("una redirección, un puerto cerrado y una IP vedada son fallos", async (t)
   assert.match((await post(elsewhere.url, { "x-mala": "a\nb" }, Buffer.from("x"), 1000))!, /ERR_INVALID_CHAR/);
 });
 
+test("no sigue más de 4 entregas a la vez por destino, y uno colgado no frena a los demás", async (t) => {
+  const hanging = await receiver(t, () => {});
+  const healthy = await receiver(t);
+  const { store, dispatcher } = dispatch(t, hanging.url, []);
+  store.createDestination({ name: "otra", url: healthy.url, scheme: "github", secret: SECRET });
+  for (let n = 0; n < 10; n++) store.addEvent(1, `k${n}`, {}, Buffer.from("x"));
+  store.addEvent(2, "sana", {}, Buffer.from("x"));
+  dispatcher.start();
+  await waitFor(() => healthy.requests.length === 1 && hanging.requests.length === 4);
+  // Varias vueltas del reloj (cada 10 ms), antes de que venza el tiempo límite de 300 ms.
+  await new Promise((done) => setTimeout(done, 100));
+  assert.equal(hanging.requests.length, 4);
+});
+
+test("al detenerse espera la entrega en curso y ya no toma otras", async (t) => {
+  const target = await receiver(t, (response) => setTimeout(() => response.writeHead(200).end(), 100));
+  const { store, dispatcher } = dispatch(t, target.url, []);
+  store.addEvent(1, "antes", {}, Buffer.from("x"));
+  dispatcher.tick();
+  await waitFor(() => target.requests.length === 1);
+  const stopped = dispatcher.stop();
+  store.addEvent(1, "despues", {}, Buffer.from("x"));
+  dispatcher.tick();
+  await stopped;
+  assert.equal(store.event(1)!.status, "delivered");
+  assert.equal(store.event(2)!.status, "pending");
+  assert.equal(target.requests.length, 1);
+});
+
+test("acepta el esquema de la dirección escrito en mayúsculas", async () => {
+  // El panel da por buena "HTTPS://…", así que la entrega tiene que intentar conectarse.
+  assert.equal(await post("HTTPS://127.0.0.1:1/", {}, Buffer.from("x"), 1000), "ECONNREFUSED");
+});
+
+test("Reintentar mientras la entrega va en camino no se pierde si esa entrega falla", async (t) => {
+  let held: ServerResponse | undefined;
+  const target = await receiver(t, (response, count) => {
+    if (count === 1) held = response;
+    else response.writeHead(200).end();
+  });
+  // La siguiente espera es de 60 s: solo el reintento a mano explica un segundo envío inmediato.
+  const { store, dispatcher } = dispatch(t, target.url, [60]);
+  store.addEvent(1, "evt_1", {}, Buffer.from("x"));
+  dispatcher.start();
+  await waitFor(() => held !== undefined);
+  assert.equal(store.retry(1), true);
+  held!.writeHead(500).end();
+  await waitFor(() => target.requests.length === 2, 1000);
+});
+
 test("un destino que contesta 101 es un fallo, no una entrega colgada", { timeout: 4000 }, async (t) => {
   const server = createServer((socket) =>
     socket.once("data", () => socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\n")),
@@ -85,22 +136,4 @@ test("un nombre que resuelve a una IP vedada no recibe nada", async () => {
     lookup.mock.restore();
     syncBuiltinESMExports();
   }
-});
-
-test("al parar espera las entregas que ya salieron", async (t) => {
-  const target = await receiver(t, (response) => setTimeout(() => response.writeHead(200).end(), 100));
-  const { store, dispatcher } = dispatch(t, target.url, []);
-  store.addEvent(1, "k", {}, Buffer.from("x"));
-  dispatcher.tick();
-  await dispatcher.stop();
-  assert.equal(store.counts().delivered, 1);
-});
-
-test("un destino lento no recibe más de 4 a la vez", async (t) => {
-  const target = await receiver(t, () => {});
-  const { store, dispatcher } = dispatch(t, target.url, []);
-  for (let n = 0; n < 10; n++) store.addEvent(1, `k${n}`, {}, Buffer.from("x"));
-  dispatcher.start();
-  await new Promise((done) => setTimeout(done, 150));
-  assert.equal(target.requests.length, 4);
 });

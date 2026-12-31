@@ -16,6 +16,7 @@ blocked.addAddress("fd00:ec2::254", "ipv6");
 blocked.addSubnet("fe80::", 10, "ipv6");
 blocked.addSubnet("ff00::", 8, "ipv6");
 blocked.addSubnet("64:ff9b::", 96, "ipv6");
+blocked.addSubnet("64:ff9b:1::", 48, "ipv6");
 
 export function isBlockedAddress(address: string): boolean {
   return blocked.check(address, isIP(address) === 6 ? "ipv6" : "ipv4");

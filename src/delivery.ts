@@ -17,7 +17,7 @@ export function post(url: string, headers: Record<string, string>, body: Buffer,
     const failed = (error: NodeJS.ErrnoException) =>
       done(signal.aborted ? `sin respuesta en ${timeoutMs / 1000} s` : error.code ?? error.message);
     try {
-      const client = url.startsWith("https:") ? https : http;
+      const client = new URL(url).protocol === "https:" ? https : http;
       const options = {
         method: "POST",
         headers: { ...headers, "content-length": String(body.length) },
@@ -101,6 +101,6 @@ export class Dispatcher {
     const error = await post(destination.url, headers, event.body, this.#options.timeoutMs);
     if (error === null) return this.#store.markDelivered(id);
     const delay = nextDelayMs(this.#options.schedule, event.attempts + 1);
-    this.#store.markFailed(id, error, delay === null ? null : Date.now() + delay);
+    this.#store.markFailed(id, error, delay === null ? null : Date.now() + delay, event.nextAttemptAt);
   }
 }

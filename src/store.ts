@@ -138,11 +138,18 @@ export class Store {
     this.#db.prepare(sql).run(now, id);
   }
 
-  /** Anota un intento fallido. Sin `nextAttemptAt` el aviso queda aparte, en "dead". */
-  markFailed(id: number, error: string, nextAttemptAt: number | null): void {
-    const sql = `UPDATE events SET attempts = attempts + 1, last_error = ?, status = ?,
-      next_attempt_at = coalesce(?, next_attempt_at) WHERE id = ?`;
-    this.#db.prepare(sql).run(error, nextAttemptAt === null ? "dead" : "pending", nextAttemptAt, id);
+  /**
+   * Anota un intento fallido. Sin `nextAttemptAt` el aviso queda aparte, en "dead". `scheduledAt` es la hora
+   * que tenía al salir: si cambió, alguien pulsó Reintentar mientras tanto y esa petición se respeta.
+   */
+  markFailed(id: number, error: string, nextAttemptAt: number | null, scheduledAt: number | null = null): void {
+    const sql = `UPDATE events SET attempts = attempts + 1, last_error = :error,
+      status = iif(next_attempt_at = coalesce(:scheduledAt, next_attempt_at), :status, 'pending'),
+      next_attempt_at = iif(next_attempt_at = coalesce(:scheduledAt, next_attempt_at),
+        coalesce(:nextAttemptAt, next_attempt_at), next_attempt_at)
+      WHERE id = :id`;
+    const status = nextAttemptAt === null ? "dead" : "pending";
+    this.#db.prepare(sql).run({ id, error, status, nextAttemptAt, scheduledAt });
   }
 
   /** Reintento a mano: un fallido vuelve a empezar su ciclo y uno en espera se adelanta. */

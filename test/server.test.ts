@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { request } from "node:http";
 import { connect } from "node:net";
 import { test, type TestContext } from "node:test";
+import { Webhook } from "standardwebhooks";
 import { startApp } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
 import { MAX_BODY_BYTES } from "../src/ingest.ts";
@@ -96,19 +97,56 @@ test("apaga aunque quede una conexión abierta que no manda nada", { timeout: 50
   socket.destroy();
 });
 
-test("el botón Reintentar entrega un aviso que había fallado", async (t) => {
+test("Reintentar desde el panel vuelve a entregar un aviso fallido", async (t) => {
   const app = await start(t);
-  let healthy = false;
-  const target = await receiver(t, (response) => response.writeHead(healthy ? 200 : 500).end());
+  const target = await receiver(t, (response, count) => response.writeHead(count === 1 ? 500 : 200).end());
   await createDestination(app.panelUrl, { url: target.url });
   await sendGithub(app.inUrl, "d1");
   await waitFor(async () => (await page(`${app.panelUrl}/?estado=dead`)).includes("#1"));
-  healthy = true;
-  const response = await fetch(`${app.panelUrl}/avisos/1/reintentar`, {
+
+  const retry = await fetch(`${app.panelUrl}/avisos/1/reintentar`, {
     method: "POST",
     headers: { origin: app.panelUrl },
     redirect: "manual",
   });
-  assert.equal(response.status, 303);
+  assert.equal(retry.status, 303);
   await waitFor(async () => (await page(`${app.panelUrl}/?estado=delivered`)).includes("#1"));
+  assert.equal(target.requests.length, 2);
+});
+
+test("un aviso Standard Webhooks llega al destino verificable, íntegro y sin credenciales", async (t) => {
+  const app = await start(t);
+  const target = await receiver(t);
+  const secret = `whsec_${Buffer.alloc(32, 7).toString("base64")}`;
+  await createDestination(app.panelUrl, { url: target.url, scheme: "standard", secret });
+
+  const oracle = new Webhook(secret);
+  const body = '{"nota":"ñandú",  "monto":"10.50"}';
+  const now = new Date();
+  const response = await fetch(`${app.inUrl}/in/tienda`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "webhook-id": "msg_1",
+      "webhook-timestamp": String(Math.floor(now.getTime() / 1000)),
+      "webhook-signature": oracle.sign("msg_1", now, body),
+      authorization: "Bearer privado",
+      cookie: "sesion=privada",
+    },
+    body,
+  });
+  assert.equal(response.status, 202);
+  await waitFor(() => target.requests.length === 1);
+  const received = target.requests[0]!;
+  assert.equal(received.body, body);
+  assert.equal(received.headers["content-type"], "application/json");
+  assert.equal(received.headers.authorization, undefined);
+  assert.equal(received.headers.cookie, undefined);
+  assert.doesNotThrow(() => oracle.verify(received.body, received.headers as Record<string, string>));
+});
+
+test("una ruta rara del panel da 404 y un puerto con decimales se rechaza", async (t) => {
+  const app = await start(t);
+  assert.equal((await fetch(`${app.panelUrl}//`)).status, 404);
+  assert.throws(() => loadConfig({ RECADO_IN_PORT: "80.5" }), /RECADO_IN_PORT/);
 });

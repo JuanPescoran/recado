@@ -66,3 +66,19 @@ test("rechaza claves débiles o con formato equivocado", () => {
   assert.equal(secretProblem("standard", standardSecret), null);
   assert.equal(secretProblem("stripe", secret), null);
 });
+
+test("GitHub: sin identificador de entrega, dos cuerpos iguales son el mismo aviso", async () => {
+  const key = async (text: string) => {
+    const result = verify("github", secret, { "x-hub-signature-256": await sign(secret, text) }, Buffer.from(text));
+    assert.ok(result.ok);
+    return result.key;
+  };
+  assert.equal(await key("uno"), await key("uno"));
+  assert.notEqual(await key("uno"), await key("dos"));
+});
+
+test("Stripe: un cuerpo bien firmado que no es JSON se rechaza sin romperse", () => {
+  const signature = Stripe.webhooks.generateTestHeaderString({ payload: "no es json", secret, timestamp: NOW });
+  const result = verify("stripe", secret, { "stripe-signature": signature }, Buffer.from("no es json"), NOW);
+  assert.deepEqual(result, { ok: false, reason: "el evento no trae id" });
+});

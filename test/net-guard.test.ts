@@ -28,3 +28,7 @@ test("la resolución de nombres también revisa la IP", async () => {
   assert.equal(await resolve("127.0.0.1", false), "127.0.0.1");
   assert.match(String(await resolve("no-existe.invalid", true)), /ENOTFOUND|EAI_AGAIN/);
 });
+
+test("bloquea también el prefijo NAT64 de uso local (RFC 8215)", () => {
+  assert.match(urlProblem("http://[64:ff9b:1::a9fe:a9fe]/") ?? "permitida", /no está permitida/);
+});

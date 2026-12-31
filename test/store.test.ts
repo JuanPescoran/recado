@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { Store } from "../src/store.ts";
 
@@ -34,7 +34,7 @@ test("lo guardado sigue ahí al volver a abrir, byte por byte, y el archivo es p
   t.after(() => store.close());
   assert.deepEqual([...store.event(1)!.body], [0, 255, 10]);
   assert.equal(store.destinations()[0]!.secret, destination.secret);
-  for (const file of [path, `${path}-wal`]) assert.equal(statSync(file).mode & 0o777, 0o600, file);
+  assert.equal(statSync(path).mode & 0o777, 0o600);
 });
 
 test("un segundo proceso no puede abrir la misma base", (t) => {
@@ -69,11 +69,15 @@ test("limita cuántos avisos salen a la vez por destino", () => {
   assert.equal(store.due(2000, 2).length, 2);
 });
 
-test("desde el primer arranque, la base y su WAL solo los lee su dueño", (t) => {
-  const path = temporaryPath(t);
+test("los archivos auxiliares de la base, que también llevan la clave, son privados", (t) => {
   const previous = process.umask(0o022);
   t.after(() => process.umask(previous));
+  const path = temporaryPath(t);
+  // Una carpeta que ya existía y que otros usuarios pueden leer, como la que se elija con RECADO_DB.
+  mkdirSync(dirname(path), { mode: 0o755 });
   const { store } = withEvent(path);
   t.after(() => store.close());
-  for (const file of [path, `${path}-wal`]) assert.equal(statSync(file).mode & 0o777, 0o600, file);
+  const wal = `${path}-wal`;
+  assert.ok(readFileSync(wal).includes(destination.secret), "la clave está en el WAL");
+  assert.equal(statSync(wal).mode & 0o077, 0, `permisos del WAL: ${(statSync(wal).mode & 0o777).toString(8)}`);
 });
